@@ -63,7 +63,7 @@ def main() -> int:
     ap.add_argument("--zips", nargs="+", required=True)
     ap.add_argument("--tiles", type=Path, required=True)
     ap.add_argument("--crib", type=Path, default=None)
-    ap.add_argument("--family", choices=("dinov3", "dinov2"), default="dinov2")
+    ap.add_argument("--family", choices=("dinov3", "dinov2"), default="dinov3")
     ap.add_argument("--repo", default=None)
     ap.add_argument("--weights", default=None)
     ap.add_argument("--img-size", type=int, default=448)
