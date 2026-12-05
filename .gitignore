@@ -23,3 +23,9 @@ yolo_dataset/
 runs/
 eval_out/
 *.pt
+
+# Cached patch tokens and ablation output
+.feature_cache/
+ablation_out/
+threshold_out/
+vitl_out/
