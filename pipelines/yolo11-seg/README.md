@@ -120,7 +120,7 @@ Ultralytics segmentation line and is reported to beat v8-seg at equal parameter
 count. That claim is from COCO and has not been checked on this data, so
 `--model yolov8s-seg.pt` runs the same pipeline on the v8 line and settles it
 here. Both families go through one code path, exactly as the probe pipeline
-takes `--family dinov2` or `--family dinov3` rather than carrying two copies of
+takes `--family dinov3` (or the ungated `dinov2` fallback) rather than carrying two copies of
 itself. Run names and output folders derive from the model stem, so a v8 run
 and a v11 run never collide. On size, the binding constraint is 145 training
 instances over 39 source frames, not capacity, so `s` (about 10M parameters) is
@@ -253,7 +253,7 @@ spatial prior the probe lacks, which the probe's own README names as the
 principled fix. If it does not, the 180 tile dataset is the binding constraint
 and the next move is more annotation, not more model.
 
-**Patch AP may well lose to the probe's 0.769.** A frozen DINOv2 backbone saw
+**Patch AP may well lose to the probe's 0.805.** A frozen DINOv3 backbone saw
 142M images, this fine-tunes from COCO on 130 tiles. Being beaten per-patch
 while winning per-instance is the expected and informative outcome, not a
 contradiction, and it is the argument for a light convolutional decoder on
@@ -289,3 +289,40 @@ python cvat_to_yolo.py ... --blocks "$P/frame_blocks.csv" --val-groups block_03
 
 `--val-groups` names the held-out block, so the site swap can be run in both
 directions rather than left to a shuffle.
+
+## Training on the probe's splits
+
+The published comparison was not paired. The wet probe was scored on 13 frames
+and 149 plants and this detector on 12 frames and 113 plants, and the detector
+was never site held out at all, so the two columns measured different test sets
+as much as they measured different models.
+
+`../../splits/*.json` holds the probe's splits as explicit frame lists, written
+by `../dinov3-linear-probe/export_splits.py` and committed, so the detector can
+be handed the probe's own split with no coordination.
+
+```bash
+P=../../datasets/matured-wet-30m/processed
+TEST=$(python -c "import json;print(' '.join(json.load(open('../../splits/matured-wet-30m.json'))['site held out, block_01']['test']))")
+
+python ../../yoloseg/cvat_to_yolo.py --zips "$P/wet_batch_*.zip" --tiles $P \
+    --crib $P/tile_markers.csv --out yolo_dataset --val-groups $TEST --symlink
+python ../../yoloseg/train_yolo.py --data yolo_dataset --epochs 500 --patience 100 --seed 0
+python ../../yoloseg/evaluate.py --weights runs/*/weights/best.pt --data yolo_dataset \
+    --split val --thresh-from-train
+```
+
+Note the two details that make the comparison fair.
+
+**`--val-groups` with no `--blocks`.** The split unit is then the source frame,
+and the held-out frames are exactly the ones the probe held out. Passing
+`--blocks` as well would regroup them and undo the pairing.
+
+**`--thresh-from-train` is not optional.** It costs one extra inference pass over
+the training split and fits the decision threshold there. Without it the detector
+keeps a threshold chosen on the split being scored while the probe does not, and
+every column from precision rightwards flatters the detector. Measured on the
+probe, that practice was worth up to 0.110 of mask IoU on the dry season.
+
+`a2_paired_colab.ipynb` does the whole thing on a free GPU and prints a JSON
+block to paste back.
