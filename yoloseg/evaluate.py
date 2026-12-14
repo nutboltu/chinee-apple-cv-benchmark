@@ -275,7 +275,8 @@ def main() -> int:
     ap.add_argument("--data", type=Path, default=Path("yolo_dataset"))
     ap.add_argument("--split", default="val", choices=("val", "train"))
     ap.add_argument("--grid", type=int, default=32,
-                    help="scoring grid. 32 matches the probe, 0 scores at full resolution")
+                    help="scoring grid. 28 matches the DINOv3 ViT-B/16 probe at 448 px (32 was "
+                         "DINOv2 ViT-B/14), 0 scores at full resolution")
     ap.add_argument("--imgsz", type=int, default=1024)
     ap.add_argument("--conf", type=float, default=0.001,
                     help="keep it low, AP needs the low-confidence tail of the PR curve")
