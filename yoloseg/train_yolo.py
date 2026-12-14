@@ -32,6 +32,15 @@ Usage:
     python train_yolo.py --data yolo_dataset
     python train_yolo.py --data yolo_dataset --model yolo11n-seg.pt --imgsz 640
     python train_yolo.py --data yolo_dataset --show-config     # no torch needed
+    python train_yolo.py --data yolo_dataset --no-val --epochs 300 --cache ram --resume
+
+WHEN THE VAL SPLIT IS THE TEST SPLIT
+cvat_to_yolo.py writes the held-out frames as `val`, and Ultralytics uses val to
+pick best.pt and to stop early. When those frames are also the ones being scored,
+both choices are made on the test set. `--no-val` trains a fixed number of epochs
+with no per-epoch validation and reports last.pt, so nothing is selected on the
+scored frames. It is also much faster when the held-out split is larger than the
+training split, as it is for the wet block_01 direction.
 """
 
 from __future__ import annotations
@@ -53,11 +62,11 @@ def build_config(args) -> dict:
         "batch": args.batch,
         "patience": args.patience,
         "seed": args.seed,
-        "deterministic": True,
+        "deterministic": not args.fast,
         "project": str(Path(args.out).resolve()),
         "name": args.name,
         "exist_ok": True,
-        "val": True,
+        "val": not args.no_val,
         "plots": True,
         # Nadir UAV frames have no canonical orientation, so give the model the
         # full dihedral group rather than left-right only.
@@ -83,6 +92,10 @@ def build_config(args) -> dict:
     }
     if args.freeze:
         cfg["freeze"] = args.freeze
+    if args.cache:
+        cfg["cache"] = args.cache
+    if args.workers is not None:
+        cfg["workers"] = args.workers
     return cfg
 
 
@@ -117,6 +130,18 @@ def main(default_model: str = DEFAULT_MODEL) -> int:
     ap.add_argument("--scale", type=float, default=0.5)
     ap.add_argument("--freeze", type=int, default=None,
                     help="freeze the first N layers, e.g. 10 for backbone-only transfer")
+    ap.add_argument("--no-val", action="store_true",
+                    help="no per-epoch validation, no early stopping, report last.pt. "
+                         "Use when val is the split being scored")
+    ap.add_argument("--cache", choices=["ram", "disk"], default=None,
+                    help="decode each image once rather than every epoch")
+    ap.add_argument("--workers", type=int, default=None,
+                    help="dataloader workers, defaults to the Ultralytics default")
+    ap.add_argument("--fast", action="store_true",
+                    help="deterministic=False, so cuDNN may autotune. Same seed, not bit-identical")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue from <out>/<name>/weights/last.pt if it exists, "
+                         "and skip training if train_summary.json says it finished")
     ap.add_argument("--out", type=Path, default=Path("runs"))
     ap.add_argument("--name", default=None, help="run name, defaults to model and imgsz")
     ap.add_argument("--show-config", action="store_true",
@@ -154,11 +179,23 @@ def main(default_model: str = DEFAULT_MODEL) -> int:
 
     from ultralytics import YOLO  # deferred, needs torch
 
-    model = YOLO(args.model)
-    model.train(**cfg)
-    results = model.val(data=cfg["data"], imgsz=args.imgsz, split="val")
-
     run_dir = Path(cfg["project"]) / cfg["name"]
+    last = run_dir / "weights" / "last.pt"
+    if args.resume and (run_dir / "train_summary.json").exists():
+        print(f"\n--resume, {run_dir/'train_summary.json'} exists, training already finished")
+        return 0
+    if args.resume and last.exists():
+        print(f"\n--resume, continuing from {last}")
+        YOLO(str(last)).train(resume=True)
+    else:
+        YOLO(args.model).train(**cfg)
+
+    # With per-epoch validation off, best.pt carries no selection worth the
+    # name, so the reported weights are the final epoch's.
+    weights = last if args.no_val else run_dir / "weights" / "best.pt"
+    results = YOLO(str(weights)).val(data=cfg["data"], imgsz=args.imgsz, split="val",
+                                     batch=args.batch, plots=False)
+
     try:
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
                                 text=True, cwd=Path(__file__).parent).stdout.strip() or None
@@ -181,17 +218,18 @@ def main(default_model: str = DEFAULT_MODEL) -> int:
         "config": cfg,
         "data": meta.get("data", {}),
         "ultralytics_val": native,
-        "weights": str(run_dir / "weights" / "best.pt"),
+        "weights": str(weights),
+        "weights_selected_on_val": not args.no_val,
         "run": {"date": datetime.date.today().isoformat(), "commit": commit},
     }, indent=2))
 
     print(f"\nUltralytics val, its own matching convention:")
     for k, v in native.items():
         print(f"  {k:<28} {v if v is None else f'{v:.3f}'}")
-    print(f"\nweights   {run_dir/'weights'/'best.pt'}")
+    print(f"\nweights   {weights}")
     print(f"summary   {run_dir/'train_summary.json'}")
     print("\nNow score it on the shared grid so it is comparable with the other pipelines:")
-    print(f"  python evaluate.py --weights {run_dir/'weights'/'best.pt'} --data {args.data}")
+    print(f"  python evaluate.py --weights {weights} --data {args.data}")
     return 0
 
 

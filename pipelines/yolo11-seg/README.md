@@ -307,12 +307,13 @@ TEST=$(python -c "import json;print(' '.join(json.load(open('../../splits/mature
 
 python ../../yoloseg/cvat_to_yolo.py --zips "$P/wet_batch_*.zip" --tiles $P \
     --crib $P/tile_markers.csv --out yolo_dataset --val-groups $TEST --symlink
-python ../../yoloseg/train_yolo.py --data yolo_dataset --epochs 500 --patience 100 --seed 0
-python ../../yoloseg/evaluate.py --weights runs/*/weights/best.pt --data yolo_dataset \
+python ../../yoloseg/train_yolo.py --data yolo_dataset --epochs 300 --seed 0 \
+    --no-val --cache ram --fast --resume
+python ../../yoloseg/evaluate.py --weights runs/*/weights/last.pt --data yolo_dataset \
     --split val --thresh-from-train
 ```
 
-Note the two details that make the comparison fair.
+Note the three details that make the comparison fair.
 
 **`--val-groups` with no `--blocks`.** The split unit is then the source frame,
 and the held-out frames are exactly the ones the probe held out. Passing
@@ -324,5 +325,16 @@ keeps a threshold chosen on the split being scored while the probe does not, and
 every column from precision rightwards flatters the detector. Measured on the
 probe, that practice was worth up to 0.110 of mask IoU on the dry season.
 
-`a2_paired_colab.ipynb` does the whole thing on a free GPU and prints a JSON
-block to paste back.
+**`--no-val` and `last.pt`.** The YOLO `val` split is the probe's test split, so
+per-epoch validation would choose `best.pt` and stop early on the frames being
+scored, the same leak as the threshold one moved to the checkpoint. With
+`--no-val` the run trains a fixed number of epochs and reports the last one. It
+also removes most of the run time on the wet `block_01` direction, where the
+held-out split is twice the size of the training split. Earlier detector rows
+used `best.pt` selected on val and are not comparable to these.
+
+`a2_paired_colab.ipynb` does the whole thing on Colab and prints a JSON block to
+paste back. It writes runs to Drive, skips finished ones and resumes interrupted
+ones, so a disconnect costs one epoch rather than the session. An L4 runtime is
+the sweet spot: batch 8 at 1024 px and enough CPU cores to keep up with the
+augmentation, which is what a free T4's two cores cannot do.
