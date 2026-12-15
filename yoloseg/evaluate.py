@@ -183,15 +183,27 @@ def component_ceiling(records: list[dict], min_size: int, smooth: int) -> dict:
     }
 
 
-def score(records: list[dict], min_size: int, smooth: int, thresh: float | None) -> dict:
-    """Shared three-level report, plus native instances and the metric's ceiling."""
-    import metrics
-
+def flatten(records: list[dict]) -> tuple[np.ndarray, np.ndarray]:
+    """Every cell of every record as (labels, scores), for fitting a threshold."""
     y = np.concatenate([r["gt"].ravel().astype(np.int8) for r in records])
     p = np.concatenate([r["prob"].ravel().astype(np.float32) for r in records])
+    return y, p
+
+
+def score(records: list[dict], min_size: int, smooth: int, thresh: float | None,
+          fit: tuple | None = None) -> dict:
+    """Shared three-level report, plus native instances and the metric's ceiling.
+
+    `fit` is (labels, scores) from the TRAINING split. Pass it and the decision
+    threshold is chosen there rather than on the split being scored, which is
+    what every threshold-dependent number below depends on being true.
+    """
+    import metrics
+
+    y, p = flatten(records)
     tiles = [{"prob": r["prob"], "gt": r["gt"], "gt_instances": r["gt_instances"]}
              for r in records]
-    out = metrics.report(y, p, tiles, thresh=thresh, min_size=min_size, smooth=smooth)
+    out = metrics.report(y, p, tiles, thresh=thresh, min_size=min_size, smooth=smooth, fit=fit)
     nat = native_instance_ap(records)
     ceil = component_ceiling(records, min_size, smooth)
     out["instance"].update(nat)
@@ -263,14 +275,21 @@ def main() -> int:
     ap.add_argument("--data", type=Path, default=Path("yolo_dataset"))
     ap.add_argument("--split", default="val", choices=("val", "train"))
     ap.add_argument("--grid", type=int, default=32,
-                    help="scoring grid. 32 matches the probe, 0 scores at full resolution")
+                    help="scoring grid. 28 matches the DINOv3 ViT-B/16 probe at 448 px (32 was "
+                         "DINOv2 ViT-B/14), 0 scores at full resolution")
     ap.add_argument("--imgsz", type=int, default=1024)
     ap.add_argument("--conf", type=float, default=0.001,
                     help="keep it low, AP needs the low-confidence tail of the PR curve")
     ap.add_argument("--max-det", type=int, default=100)
     ap.add_argument("--min-size", type=int, default=8, help="matches the probe's tuned default")
     ap.add_argument("--smooth", type=int, default=1, help="matches the probe's tuned default")
-    ap.add_argument("--thresh", type=float, default=None, help="default picks the best-F1 threshold")
+    ap.add_argument("--thresh", type=float, default=None,
+                    help="a threshold fixed in advance. Overrides --thresh-from-train")
+    ap.add_argument("--thresh-from-train", action="store_true",
+                    help="fit the decision threshold on the training split instead of on the "
+                         "split being scored. Costs one extra inference pass and is the only "
+                         "way precision, recall, F1, IoU, Dice and instance mAP mean what they "
+                         "say. Without it the run warns and the figures are optimistic")
     ap.add_argument("--out", type=Path, default=Path("eval_out"))
     ap.add_argument("--self-test", action="store_true", help="check the metrics plumbing, no model")
     args = ap.parse_args()
@@ -280,17 +299,36 @@ def main() -> int:
     if not args.weights:
         raise SystemExit("--weights is required (or use --self-test)")
 
-    img_dir = args.data / "images" / args.split
-    lab_dir = args.data / "labels" / args.split
-    images = sorted(img_dir.glob("*.jpg"))
-    if not images:
-        raise SystemExit(f"no images in {img_dir}, run cvat_to_yolo.py first")
-    print(f"scoring {len(images)} {args.split} tiles at grid "
-          f"{args.grid or args.imgsz}x{args.grid or args.imgsz}")
-
     from ultralytics import YOLO  # deferred, needs torch
 
     model = YOLO(str(args.weights))
+
+    def predict_split(split: str) -> list[dict]:
+        img_dir = args.data / "images" / split
+        lab_dir = args.data / "labels" / split
+        images = sorted(img_dir.glob("*.jpg"))
+        if not images:
+            raise SystemExit(f"no images in {img_dir}, run cvat_to_yolo.py first")
+        print(f"scoring {len(images)} {split} tiles at grid "
+              f"{args.grid or args.imgsz}x{args.grid or args.imgsz}")
+        return _infer(model, images, lab_dir, args)
+
+    records = predict_split(args.split)
+    fit = None
+    if args.thresh_from_train and args.thresh is None:
+        if args.split == "train":
+            fit = flatten(records)
+        else:
+            print("\nrunning the training split as well, to fit the threshold there")
+            fit = flatten(predict_split("train"))
+
+    print()
+    out = score(records, args.min_size, args.smooth, args.thresh, fit=fit)
+    return _write(args, records, out)
+
+
+def _infer(model, images, lab_dir, args) -> list[dict]:
+    """Model predictions for one split, as scoring records."""
     records = []
     for i, path in enumerate(images, 1):
         with Image.open(path) as im:
@@ -321,10 +359,10 @@ def main() -> int:
                         "prob": prob, "pred_instances": pred_inst, "polygons": n_poly})
         if i % 10 == 0 or i == len(images):
             print(f"  {i}/{len(images)}")
+    return records
 
-    print()
-    out = score(records, args.min_size, args.smooth, args.thresh)
 
+def _write(args, records, out) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     split_meta = {}
     sp = args.data / "split.json"
@@ -346,6 +384,7 @@ def main() -> int:
             "conf": args.conf,
             "min_size": args.min_size,
             "smooth": args.smooth,
+            "threshold_source": out["patch"].get("threshold_source"),
             "markers_masked": split_meta.get("config", {}).get("markers_painted_out"),
             "split": "held-out source frames, grouped",
         },

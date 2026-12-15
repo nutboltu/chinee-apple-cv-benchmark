@@ -40,7 +40,8 @@ well here and fail on any unmarked imagery. Pass --keep-markers to disable.
 
 Usage:
     python train_probe.py --zips '../../datasets/.../processed/batch_*.zip' \
-        --tiles '../../datasets/.../processed' --family dinov2
+        --tiles '../../datasets/.../processed' --family dinov3 --repo /path/dinov3 \
+            --weights /path/dinov3_vitb16_pretrain_lvd1689m.pth
     python train_probe.py ... --family dinov3 --repo /path/dinov3 --weights /path/w.pth
     python train_probe.py ... --limit 20 --dry-run     # label geometry only, no backbone
     python train_probe.py ... --blocks <processed>/frame_blocks.csv   # spatially clean split
@@ -136,6 +137,37 @@ def read_cvat_zips(patterns: list[str]) -> dict[str, list]:
                     "mask": decode_cvat_rle(msk.get("rle", ""), w, h),
                 })
     return dict(out)
+
+
+def read_cvat_tile_names(patterns: list[str]) -> list[str]:
+    """Every tile the CVAT tasks contained, annotated or not.
+
+    read_cvat_zips only returns tiles that carry at least one shape, which is
+    what training wants. This returns the full task listing instead, so a caller
+    can tell the two apart. A tile here with no entry in read_cvat_zips is one
+    an annotator saw and drew nothing on, which is not the same as a tile nobody
+    was ever shown. Only ablate_labels.py needs the distinction, to test whether
+    those tiles work as negatives.
+    """
+    names: list[str] = []
+    files: list[str] = []
+    for pat in patterns:
+        files.extend(sorted(glob.glob(pat)))
+    for fp in files:
+        p = Path(fp)
+        if p.suffix == ".zip":
+            with zipfile.ZipFile(p) as z:
+                xmls = [n for n in z.namelist() if n.endswith(".xml")]
+                if not xmls:
+                    continue
+                root = ET.fromstring(z.read(xmls[0]))
+        else:
+            root = ET.parse(p).getroot()
+        for im in root.findall("image"):
+            n = Path(im.get("name", "")).name
+            if n:
+                names.append(n)
+    return sorted(set(names))
 
 
 def shape_counts(shapes_by_tile: dict[str, list]) -> dict[str, int]:
@@ -267,7 +299,7 @@ def main() -> int:
     ap.add_argument("--tiles", type=Path, required=True, help="directory holding the tile jpgs")
     ap.add_argument("--crib", type=Path, default=None, help="tile_markers.csv, for masking cardboard out")
     ap.add_argument("--out", type=Path, default=Path("probe_out"))
-    ap.add_argument("--family", choices=("dinov3", "dinov2"), default="dinov2")
+    ap.add_argument("--family", choices=("dinov3", "dinov2"), default="dinov3")
     ap.add_argument("--repo", default=None, help="local dinov3 repo (gated weights)")
     ap.add_argument("--weights", default=None, help="dinov3 .pth")
     ap.add_argument("--img-size", type=int, default=768)

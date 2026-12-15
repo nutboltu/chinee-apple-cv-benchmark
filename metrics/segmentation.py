@@ -21,6 +21,14 @@ binarised at 50% coverage instead. With ViT-B/14 at 448px a patch covers
 AP uses the COCO 101-point interpolated convention so numbers are comparable
 with detector baselines in this repo.
 
+THE THRESHOLD IS NOT A METRIC, IT IS A CHOICE
+AP and ROC AUC integrate over every threshold and need no decision. Precision,
+recall, F1, mask IoU, Dice and instance mAP all do, and a threshold fitted on
+the test split hands those six numbers the answers in advance. Earlier runs here
+did exactly that, so report() now names the source of the threshold, warns when
+it is the test split, and takes fit= with training-side scores instead. Read any
+threshold-dependent figure together with patch["threshold_source"].
+
 DEFAULTS WERE TUNED, NOT GUESSED. On a 17-frame held-out split, raw connected
 components gave 141 predictions for 59 real plants, because a per-patch probe
 fragments single canopies. Closing the mask first fixes most of that:
@@ -64,6 +72,16 @@ def patch_metrics(y: np.ndarray, p: np.ndarray, thresh: float = 0.5) -> dict:
 
 
 def best_f1_threshold(y: np.ndarray, p: np.ndarray, steps: int = 101) -> tuple[float, float]:
+    """The threshold maximising F1 on whatever data it is handed.
+
+    WHICH DATA YOU HAND IT IS THE WHOLE QUESTION. Fitted on the test split this
+    returns the best threshold that split admits, and every number downstream of
+    it, precision, recall, F1, mask IoU, Dice and instance mAP, is then reported
+    at a setting chosen with knowledge of the answers. Only AP and ROC AUC escape,
+    because they integrate over every threshold. Pass training-side scores, or an
+    inner validation fold, and the figure is honest. report() records which it
+    was, so a results file can never be read without knowing.
+    """
     best_t, best_f = 0.5, -1.0
     for t in np.linspace(0.01, 0.99, steps):
         m = patch_metrics(y, p, float(t))
@@ -191,14 +209,37 @@ def instance_map(tiles: list[dict], thresh: float = 0.5, min_size: int = 4,
     }
 
 
-def report(y, p, tiles, thresh: float | None = None, min_size: int = 8, smooth: int = 1) -> dict:
-    """Run all three levels and print a readable block."""
-    if thresh is None:
+def report(y, p, tiles, thresh: float | None = None, min_size: int = 8, smooth: int = 1,
+           fit: tuple | None = None) -> dict:
+    """Run all three levels and print a readable block.
+
+    Three ways to settle the threshold, in order of preference.
+
+        thresh=0.5          a value fixed in advance, decided by nothing
+        fit=(y_tr, p_tr)    best F1 on training-side scores, which is honest
+        neither             best F1 on the test scores, which is not
+
+    The last is kept because it is what earlier runs in this repo did, and
+    dropping it would silently change published numbers. It warns instead, and
+    the source travels in the returned dict as patch["threshold_source"] so a
+    results file always says which of the three produced it.
+    """
+    if thresh is not None:
+        source = "fixed in advance"
+    elif fit is not None:
+        thresh, _ = best_f1_threshold(*fit)
+        source = "training split, best F1"
+    else:
         thresh, _ = best_f1_threshold(y, p)
+        source = "test split, best F1 (selection bias)"
+        print("WARNING the threshold was chosen on the test scores, so precision, recall,")
+        print("        F1, mask IoU, Dice and instance mAP below are optimistic. Pass fit=")
+        print("        with training-side scores, or thresh= with a value fixed in advance.")
     pm = patch_metrics(y, p, thresh)
+    pm["threshold_source"] = source
     mm = mask_metrics(tiles, thresh)
     im = instance_map(tiles, thresh, min_size=min_size, smooth=smooth)
-    print(f"threshold (best F1)   {thresh:.2f}")
+    print(f"threshold             {thresh:.2f}  ({source})")
     print("\nPATCH LEVEL")
     print(f"  AP (mAP, 1 class)   {pm['ap']:.3f}")
     print(f"  ROC AUC             {pm['auc']:.3f}")

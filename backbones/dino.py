@@ -4,10 +4,16 @@ Backbone loading is family-agnostic:
     * DINOv3 (gated): clone https://github.com/facebookresearch/dinov3, accept
       Meta's license, download ViT-B/16 weights, pass repo= and weights=.
     * DINOv2 (ungated fallback): loads straight from torch.hub, so the whole
-      pipeline can be built and tested before the DINOv3 license clears. Same
-      forward_features dict, so nothing downstream changes.
+      pipeline can be built and tested without the gated weights. Same
+      forward_features dict, so nothing downstream changes. It is a convenience
+      only. No reported result in this repo uses DINOv2, and nothing defaults
+      to it.
 
-    model, meta = load_backbone(family="dinov2")
+Pass arch= to pick a specific architecture of a family, such as dinov3_vitl16
+rather than the default dinov3_vitb16. Measured on this data the larger model
+adds nothing, see pipelines/dinov3-linear-probe/README.md.
+
+    model, meta = load_backbone(family="dinov3", repo=..., weights=...)
     feats, grid = patch_features(model, "tile.jpg", meta)   # (N, D), (gh, gw)
 """
 
