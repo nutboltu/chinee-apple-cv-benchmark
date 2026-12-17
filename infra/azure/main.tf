@@ -159,7 +159,7 @@ resource "azurerm_container_app" "app" {
   template {
     min_replicas               = 0 # scale to zero: no GPU charge while idle
     max_replicas               = var.max_replicas
-    cooldown_period_in_seconds = 300
+    cooldown_period_in_seconds = var.cooldown_seconds
 
     container {
       name   = "detect"

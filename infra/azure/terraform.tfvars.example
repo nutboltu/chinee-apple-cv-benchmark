@@ -3,5 +3,6 @@ subscription_id   = "00000000-0000-0000-0000-000000000000"   # az account list -
 owner_email       = "you@example.com"
 supervisor_emails = ["supervisor@example.edu.au"]
 # enable_gpu      = true   # only after the T4 quota is approved
+# cooldown_seconds = 120    # default 300; lower is cheaper, see variables.tf
 # location        = "australiaeast"
 # image_tag       = "gpu-1"

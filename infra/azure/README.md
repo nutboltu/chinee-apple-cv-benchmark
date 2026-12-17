@@ -15,12 +15,22 @@ browser ──HTTPS──> Container Apps ingress ──> Easy Auth (Microsoft s
 
 ## Cost
 
-| What | When | About |
+Prices are for Australia East, checked on 18 Dec 2026 against Microsoft's price list
+(prices.azure.com). GPU apps are billed at the full rate for every second a replica is up,
+including the cooldown before it scales to zero. A scaled-to-zero app costs nothing.
+
+| What | When | About (US$) |
 | --- | --- | --- |
-| T4 replica (GPU, 8 vCPU, 56 GiB) | only while a replica is up, it stops 5 min after the last request | US$1.6 per hour |
-| A 10-minute session with your supervisor | | US$0.30 |
-| Container registry, Basic | always | US$5 per month |
-| File share (2 GB), logs | always | cents |
+| T4 replica: GPU $0.38/h, 8 vCPU $0.98/h, 56 GiB $0.81/h | only while a replica is up | **$2.17 per hour** |
+| One session: ~2 min start + 15 min use + 5 min cooldown | | **$0.80** |
+| CPU replica, before GPU quota: 4 vCPU and 8 GiB | while up; the monthly free allowance likely covers it | $0.60 per hour |
+| Container registry, Basic | always | $5.00 per month |
+| Logs (first 5 GB free), file share (~0.4 GB) | always | cents |
+| **10 sessions a month on the GPU** | | **about $13 per month** |
+| The same on CPU only | | about $5 per month |
+
+To spend less, set `cooldown_seconds = 120` in `terraform.tfvars`, which comes to about
+$11.5 a month. A session that pauses longer than that waits for a cold start again.
 
 The first request after the app has gone idle waits for a GPU and the image, about 1 to 3
 minutes. The page shows "Waking up the GPU" while it waits. `terraform destroy` stops every charge.

@@ -45,6 +45,21 @@ variable "enable_gpu" {
   default     = false
 }
 
+variable "cooldown_seconds" {
+  description = <<-EOT
+    How long the replica stays up after the last request before scaling to zero.
+    GPU apps are billed at the full rate the whole time (about US$2.17/h on the T4),
+    so 300 s adds about US$0.18 per session. Lower saves money; a session that
+    pauses for longer than this pays the cold start (1 to 3 min) again.
+  EOT
+  type        = number
+  default     = 300
+  validation {
+    condition     = var.cooldown_seconds >= 60 && var.cooldown_seconds <= 3600
+    error_message = "Between 60 and 3600 seconds."
+  }
+}
+
 variable "max_replicas" {
   description = "GPU replicas at most. 1 keeps the cost bounded; requests queue in the app."
   type        = number
