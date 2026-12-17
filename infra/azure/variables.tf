@@ -9,8 +9,9 @@ variable "owner_email" {
 }
 
 variable "supervisor_emails" {
-  description = "People to invite as guests and allow into the app."
+  description = "People to invite as guests and allow into the app. Leave empty to test it alone first."
   type        = list(string)
+  default     = []
 }
 
 variable "location" {
@@ -30,7 +31,7 @@ variable "name_prefix" {
 }
 
 variable "image_tag" {
-  description = "Tag of the image pushed by build_push.sh."
+  description = "Tag of the image pushed by build_push.sh. Use a cpu-* tag for a TORCH_INDEX=cpu build, which cannot run on the GPU."
   type        = string
   default     = "gpu-1"
 }

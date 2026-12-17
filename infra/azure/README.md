@@ -81,10 +81,19 @@ terraform apply
 terraform output app_url
 ```
 
+**On a Free Trial.** Everything except the GPU works on a trial. Two adjustments:
+- Image builds in Azure are paused on trials. Build on your Mac instead, as the smaller CPU image:
+  `TORCH_INDEX=cpu ./build_push.sh --local`, with `image_tag = "cpu-1"` in `terraform.tfvars`.
+- The trial ends after 30 days. Azure then disables the subscription unless you upgrade it to Pay-As-You-Go
+  (Subscriptions, then Upgrade). Upgrading keeps everything deployed.
+
+**Testing alone first.** Leave `supervisor_emails = []`. Only `owner_email` can sign in. Add the
+supervisor's address later and run `terraform apply`, which sends the invitation.
+
 **Then switch on the GPU.**
 
 1. In the portal, open the Container Apps environment `chinee-env`, then **Quota**, and request T4 GPU quota (Consumption-GPU-NC8as-T4) for Australia East. If it isn't listed there, open a support request for "Container Apps serverless GPU quota". Microsoft's guide: https://learn.microsoft.com/azure/container-apps/gpu-serverless-overview
-2. Once it is approved, set `enable_gpu = true` in `terraform.tfvars` and run `terraform apply`. The same image runs on the GPU, with no rebuild.
+2. Once it is approved, set `enable_gpu = true` in `terraform.tfvars` and run `terraform apply`. A `cu126` image runs on the GPU as it is. If you deployed the `cpu-1` image on a trial, first rebuild with `./build_push.sh` and set `image_tag = "gpu-1"`.
 
 Your supervisor receives an invitation email from Microsoft. Once they accept it, they open `app_url` and sign in.
 
