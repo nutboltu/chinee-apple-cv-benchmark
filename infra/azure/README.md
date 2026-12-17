@@ -53,7 +53,7 @@ minutes. The page shows "Waking up the GPU" while it waits. `terraform destroy` 
    az account set -s <subscription-id>
    az role assignment list --assignee "$(az ad signed-in-user show --query id -o tsv)" --all \
      --query "[].roleDefinitionName" -o tsv   # should say Owner
-   for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.OperationalInsights Microsoft.Storage
+   for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights Microsoft.Storage
    do
      az provider register -n "$p"
    done

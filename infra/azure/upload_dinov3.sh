@@ -20,9 +20,9 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 rsync -a --exclude .git --exclude '*.ipynb' --exclude notebooks "$REPO/" "$STAGE/dinov3/"
 
-az storage directory create --account-name "$ACCOUNT" --account-key "$KEY" --share-name "$SHARE" --name weights -o none
-az storage file upload-batch --account-name "$ACCOUNT" --account-key "$KEY" \
-  --destination "$SHARE" --destination-path dinov3 --source "$STAGE/dinov3" -o none
-az storage file upload --account-name "$ACCOUNT" --account-key "$KEY" \
-  --share-name "$SHARE" --path "weights/$(basename "$WEIGHTS")" --source "$WEIGHTS" -o none
+# Upload with the Azure SDK through uv: `az storage file ...` needs the XML parser in
+# az's own Python, which is broken in some Homebrew installs.
+AZ_SHARE_KEY="$KEY" uv run --quiet --python 3.13 upload_share.py \
+  --account "$ACCOUNT" --share "$SHARE" --key-env AZ_SHARE_KEY \
+  --dir "$STAGE/dinov3:dinov3" --file "$WEIGHTS:weights/$(basename "$WEIGHTS")"
 echo "uploaded DINOv3 code and $(basename "$WEIGHTS") to $ACCOUNT/$SHARE"
