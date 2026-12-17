@@ -37,6 +37,7 @@ import argparse
 import base64
 import hmac
 import io
+import json
 import logging
 import os
 import sys
@@ -103,15 +104,53 @@ async def security_headers(request: Request, call_next):
 api_key = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
+# Claims that carry the user's address. Personal Microsoft accounts often arrive as
+# "live.com#someone@outlook.com", and guests can lack one or the other, so every
+# address-like claim is checked against the allow-list.
+EMAIL_CLAIMS = {
+    "email", "emails", "preferred_username", "upn", "unique_name",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+}
+
+
+def _normalise(name: str) -> str:
+    """'live.com#a@b.com' -> 'a@b.com'. Guest UPNs ('a_b.com#EXT#@tenant') are left alone."""
+    n = name.strip().lower()
+    if "#ext#" not in n and "#" in n:
+        n = n.rsplit("#", 1)[1]
+    return n
+
+
+def signed_in_names(request: Request) -> list[str]:
+    """Every address the platform's sign-in vouches for, normalised, in a stable order."""
+    names = [request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME") or ""]
+    blob = request.headers.get("X-MS-CLIENT-PRINCIPAL")
+    if blob:
+        try:
+            claims = json.loads(base64.b64decode(blob + "=" * (-len(blob) % 4)))
+            names += [c.get("val", "") for c in claims.get("claims", []) if c.get("typ") in EMAIL_CLAIMS]
+        except (ValueError, TypeError, AttributeError):
+            pass
+    out: list[str] = []
+    for n in map(_normalise, names):
+        if "@" in n and n not in out:
+            out.append(n)
+    return out
+
+
 def current_user(request: Request, key: str | None = Depends(api_key)) -> str | None:
     """The caller's email in easyauth mode, None in api_key mode. Raises if not allowed."""
     if AUTH == "easyauth":
-        email = (request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME") or "").strip().lower()
-        if not email:
+        names = signed_in_names(request)
+        if not names:
             raise HTTPException(401, "not signed in")
-        if email not in ALLOWED:
-            raise HTTPException(403, "this account is not allowed to use the app")
-        return email
+        for n in names:
+            if n in ALLOWED:
+                return n
+        log.info("refused a signed-in account not on the allow-list")
+        raise HTTPException(403, f"signed in as {names[0]}, which is not allowed to use this app")
     if not KEYS:
         return None                              # only possible on 127.0.0.1, see main()
     if not key or not any(hmac.compare_digest(key, k) for k in KEYS):

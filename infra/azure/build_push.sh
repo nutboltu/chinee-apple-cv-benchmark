@@ -11,8 +11,11 @@ TORCH_INDEX="${TORCH_INDEX:-cu126}"
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
 ACR=$(terraform output -raw acr_name)
-IMAGE=$(terraform output -raw image)
-TAG=${IMAGE##*:}
+SERVER=$(terraform output -raw acr_login_server)
+# The tag comes from terraform.tfvars, not from the last apply's outputs, so a new
+# image_tag is pushed before the apply that deploys it.
+TAG=$(echo 'var.image_tag' | terraform console | tr -d '"')
+IMAGE="$SERVER/chinee-detect:$TAG"
 
 if [[ "${1:-}" == "--local" ]]; then
   az acr login -n "$ACR"

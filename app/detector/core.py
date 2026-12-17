@@ -82,6 +82,25 @@ def colourise(prob: np.ndarray) -> Image.Image:
     return Image.fromarray((np.stack([r, g, b], -1) * 255).astype(np.uint8))
 
 
+def cpu_allowance() -> int:
+    """CPUs this process may actually use. In a container os.cpu_count() reports the
+    whole host, and torch sizes its thread pool from that, so a 4 vCPU replica on a
+    64-core host would run 64 threads on 4 CPUs. Reads the cgroup quota instead."""
+    import os
+    if os.environ.get("DETECT_THREADS"):
+        return max(1, int(os.environ["DETECT_THREADS"]))
+    try:
+        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()[:2]
+        if quota != "max":
+            return max(1, int(int(quota) / int(period)))
+    except (OSError, ValueError):
+        pass
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:
+        return max(1, os.cpu_count() or 1)
+
+
 def windows(n: int) -> list[int]:
     """Start offsets of 1024 px windows along one side, the last flush to the edge."""
     if n <= TILE * 1.5:
@@ -123,6 +142,9 @@ class Detector:
         if self.meta["patch"] != self.patch:
             raise RuntimeError(f"patch mismatch, probe {self.patch}, backbone {self.meta['patch']}")
         self._lock = threading.Lock()     # one image at a time on the accelerator
+        if self.meta["device"] == "cpu":
+            import torch
+            torch.set_num_threads(cpu_allowance())
 
     def card(self) -> dict:
         return {s: {k: v for k, v in b.items() if k != "clf"} for s, b in self.probes.items()}
