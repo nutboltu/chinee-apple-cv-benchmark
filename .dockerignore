@@ -1,0 +1,8 @@
+# Only the detection app goes into images
+*
+!backbones/
+!app/
+**/__pycache__
+app/frontend/node_modules
+app/frontend/dist
+app/web

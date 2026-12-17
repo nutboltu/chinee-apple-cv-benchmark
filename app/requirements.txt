@@ -1,0 +1,17 @@
+# Detection API. scikit-learn is pinned to the version that wrote app/models/*.joblib.
+torch>=2.4
+torchvision>=0.19
+numpy>=1.26
+pillow>=10.4
+scipy>=1.13
+scikit-learn==1.9.1
+joblib>=1.4
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+# imported by DINOv3's hubconf.py even when only the backbone is built
+torchmetrics
+omegaconf
+termcolor
+ftfy
+regex
