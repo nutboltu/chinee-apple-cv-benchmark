@@ -27,25 +27,35 @@ minutes. The page shows "Waking up the GPU" while it waits. `terraform destroy` 
 
 ## One-time setup (you)
 
-1. **Use a personal Azure subscription.** Pay-as-you-go works, or Azure for Students for its US$100 credit. It must have its own default directory, where you are an administrator. A university directory usually blocks students from registering apps and inviting guests.
-2. **Request GPU quota.** Ask for serverless T4 GPU quota for Container Apps in Australia East. Search "Quotas" in the portal and filter to Container Apps, or open a support request for "Container Apps serverless GPU quota". Approval can take a few days, and `terraform apply` fails on the GPU profile until it comes through. Microsoft's guide: https://learn.microsoft.com/azure/container-apps/gpu-serverless-overview
-3. **Install the tools.** `brew install azure-cli terraform`, then `az login`.
+1. **Get a Pay-As-You-Go subscription on a personal Microsoft account.**
+   - Sign in at https://azure.microsoft.com with a personal account (outlook.com or similar, or create one), not your university account.
+   - Create a Pay-As-You-Go subscription. It needs a card, and this app costs about US$9 a month.
+   - The personal account gives you your own directory, where you are an administrator. That is what lets Terraform register the sign-in app and invite your supervisor.
+   - Don't use these:
+     - **"Virtual Desktops"** or any other subscription the university gives your student account. It is billed to the university, and you cannot register apps or invite guests in it.
+     - **Azure for Students or a free trial.** They are credit-only: they reportedly get no GPU quota, and image builds in Azure (ACR Tasks) are paused on them.
+2. **Set a spending alert.** In the portal, open Cost Management, then Budgets, and add one at US$20/month with an email alert.
+3. **Install the tools.** `brew install azure-cli terraform`, then `az login` with the personal account.
 4. **Pick the subscription and switch on the services.** Don't create anything in the portal: Terraform makes every resource.
 
    ```bash
-   az account list -o table                 # copy the Id of the subscription to use into terraform.tfvars
+   az account list -o table                 # copy the Pay-As-You-Go subscription Id into terraform.tfvars
    az account set -s <subscription-id>
    az role assignment list --assignee "$(az ad signed-in-user show --query id -o tsv)" --all \
-     --query "[].roleDefinitionName" -o tsv   # needs Owner (it grants the image-pull role)
-   for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.OperationalInsights Microsoft.Storage, do
-     az provider register -n $p, done
+     --query "[].roleDefinitionName" -o tsv   # should say Owner
+   for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.OperationalInsights Microsoft.Storage
+   do
+     az provider register -n "$p"
+   done
    ```
 
 ## Deploy
 
+It goes live on CPU first, because GPU quota is requested on the environment Terraform creates. On CPU a tile takes about 1 s and a full drone photo 2 to 3 minutes. Switching to the GPU is one setting.
+
 ```bash
 cd infra/azure
-cp terraform.tfvars.example terraform.tfvars      # put in your email and your supervisor's
+cp terraform.tfvars.example terraform.tfvars      # subscription Id, your email, your supervisor's
 terraform init
 
 # 1. The registry and file share first, because the app needs an image and the weights before it can start
@@ -54,12 +64,17 @@ terraform apply -target=azurerm_container_registry.acr -target=azurerm_storage_s
 
 # 2. Fill them
 ./upload_dinov3.sh                 # DINOv3 code + ViT-B/16 weights into the private share
-./build_push.sh                    # GPU image, built in Azure (add --local if ACR Tasks is unavailable)
+./build_push.sh                    # the image, built in Azure (add --local if that is refused)
 
-# 3. Everything else: GPU environment, the app, sign-in, the supervisor's invitation
+# 3. Everything else: environment, the app on CPU, sign-in, the supervisor's invitation
 terraform apply
 terraform output app_url
 ```
+
+**Then switch on the GPU.**
+
+1. In the portal, open the Container Apps environment `chinee-env`, then **Quota**, and request T4 GPU quota (Consumption-GPU-NC8as-T4) for Australia East. If it isn't listed there, open a support request for "Container Apps serverless GPU quota". Microsoft's guide: https://learn.microsoft.com/azure/container-apps/gpu-serverless-overview
+2. Once it is approved, set `enable_gpu = true` in `terraform.tfvars` and run `terraform apply`. The same image runs on the GPU, with no rebuild.
 
 Your supervisor receives an invitation email from Microsoft. Once they accept it, they open `app_url` and sign in.
 

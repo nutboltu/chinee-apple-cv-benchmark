@@ -2,5 +2,6 @@
 subscription_id   = "00000000-0000-0000-0000-000000000000"   # az account list -o table
 owner_email       = "you@example.com"
 supervisor_emails = ["supervisor@example.edu.au"]
+# enable_gpu      = true   # only after the T4 quota is approved
 # location        = "australiaeast"
 # image_tag       = "gpu-1"

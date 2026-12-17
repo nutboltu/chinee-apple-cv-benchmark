@@ -35,6 +35,16 @@ variable "image_tag" {
   default     = "gpu-1"
 }
 
+variable "enable_gpu" {
+  description = <<-EOT
+    false: run on CPU (4 vCPU, 8 GiB). Works with no GPU quota; a tile takes ~1 s,
+    a full drone photo ~2 to 3 min. true: the serverless T4, ~10 s per photo, once
+    the environment's T4 quota is approved.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "max_replicas" {
   description = "GPU replicas at most. 1 keeps the cost bounded; requests queue in the app."
   type        = number

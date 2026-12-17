@@ -99,9 +99,14 @@ resource "azurerm_container_app_environment" "env" {
     name                  = "Consumption"
     workload_profile_type = "Consumption"
   }
-  workload_profile {
-    name                  = "gpu-t4"
-    workload_profile_type = "Consumption-GPU-NC8as-T4"
+  # Added once the T4 quota is approved (enable_gpu = true). Adding a profile later is
+  # allowed because the environment was created with the Consumption one.
+  dynamic "workload_profile" {
+    for_each = var.enable_gpu ? [1] : []
+    content {
+      name                  = "gpu-t4"
+      workload_profile_type = "Consumption-GPU-NC8as-T4"
+    }
   }
 }
 
@@ -122,7 +127,7 @@ resource "azurerm_container_app" "app" {
   container_app_environment_id = azurerm_container_app_environment.env.id
   resource_group_name          = azurerm_resource_group.rg.name
   revision_mode                = "Single"
-  workload_profile_name        = "gpu-t4"
+  workload_profile_name        = var.enable_gpu ? "gpu-t4" : "Consumption"
   tags                         = local.tags
 
   identity {
@@ -159,8 +164,8 @@ resource "azurerm_container_app" "app" {
     container {
       name   = "detect"
       image  = "${azurerm_container_registry.acr.login_server}/chinee-detect:${var.image_tag}"
-      cpu    = 8
-      memory = "56Gi"
+      cpu    = var.enable_gpu ? 8 : 4
+      memory = var.enable_gpu ? "56Gi" : "8Gi"
 
       env {
         name  = "DETECT_AUTH"
@@ -171,8 +176,9 @@ resource "azurerm_container_app" "app" {
         value = join(",", local.allowed)
       }
       env {
-        name  = "DETECT_DEVICE"
-        value = "cuda" # fail at start-up rather than run silently on CPU
+        name = "DETECT_DEVICE"
+        # On the GPU profile, fail at start-up rather than run silently on CPU.
+        value = var.enable_gpu ? "cuda" : "cpu"
       }
       env {
         name  = "DINOV3_REPO"
