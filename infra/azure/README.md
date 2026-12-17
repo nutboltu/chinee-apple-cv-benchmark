@@ -30,6 +30,16 @@ minutes. The page shows "Waking up the GPU" while it waits. `terraform destroy` 
 1. **Use a personal Azure subscription.** Pay-as-you-go works, or Azure for Students for its US$100 credit. It must have its own default directory, where you are an administrator. A university directory usually blocks students from registering apps and inviting guests.
 2. **Request GPU quota.** Ask for serverless T4 GPU quota for Container Apps in Australia East. Search "Quotas" in the portal and filter to Container Apps, or open a support request for "Container Apps serverless GPU quota". Approval can take a few days, and `terraform apply` fails on the GPU profile until it comes through. Microsoft's guide: https://learn.microsoft.com/azure/container-apps/gpu-serverless-overview
 3. **Install the tools.** `brew install azure-cli terraform`, then `az login`.
+4. **Pick the subscription and switch on the services.** Don't create anything in the portal: Terraform makes every resource.
+
+   ```bash
+   az account list -o table                 # copy the Id of the subscription to use into terraform.tfvars
+   az account set -s <subscription-id>
+   az role assignment list --assignee "$(az ad signed-in-user show --query id -o tsv)" --all \
+     --query "[].roleDefinitionName" -o tsv   # needs Owner (it grants the image-pull role)
+   for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.OperationalInsights Microsoft.Storage, do
+     az provider register -n $p, done
+   ```
 
 ## Deploy
 

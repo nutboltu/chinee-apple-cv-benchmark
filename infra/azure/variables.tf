@@ -1,3 +1,8 @@
+variable "subscription_id" {
+  description = "The Azure subscription to deploy into: az account list -o table"
+  type        = string
+}
+
 variable "owner_email" {
   description = "Your own sign-in address. You are always allowed into the app."
   type        = string

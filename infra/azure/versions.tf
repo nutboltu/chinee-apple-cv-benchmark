@@ -22,6 +22,8 @@ terraform {
 }
 
 provider "azurerm" {
+  # azurerm 4+ no longer guesses the subscription; deploy into the one you name.
+  subscription_id = var.subscription_id
   features {}
 }
 provider "azapi" {}
