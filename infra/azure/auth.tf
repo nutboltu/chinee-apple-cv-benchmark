@@ -32,6 +32,20 @@ resource "azuread_service_principal" "login" {
   owners                       = [data.azuread_client_config.me.object_id]
 }
 
+# Sign-in asks Microsoft Graph for the user's basic profile (openid, profile,
+# email). Guests can't consent to that themselves in this directory, so they get
+# "Need admin approval". Grant it once, as the directory admin, for everyone.
+# It only covers sign-in scopes and still only lets in assigned users.
+data "azuread_service_principal" "msgraph" {
+  client_id = "00000003-0000-0000-c000-000000000000"
+}
+
+resource "azuread_service_principal_delegated_permission_grant" "login" {
+  service_principal_object_id          = azuread_service_principal.login.object_id
+  resource_service_principal_object_id = data.azuread_service_principal.msgraph.object_id
+  claim_values                         = ["openid", "profile", "email", "offline_access", "User.Read"]
+}
+
 resource "azuread_invitation" "supervisor" {
   for_each           = toset([for e in var.supervisor_emails : lower(trimspace(e))])
   user_email_address = each.value
