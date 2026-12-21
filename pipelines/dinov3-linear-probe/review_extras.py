@@ -17,6 +17,13 @@ A26. Training-free baselines. A text prompt finds candidate plants, each candida
 becomes a mask, and each 28 x 28 cell takes the highest mask-coverage x score over
 candidates (the mapping the YOLO11 rows use). Grounding DINO boxes prompted SAM, and
 SAM3 prompted with text directly. Only the threshold is fitted, on training cells.
+
+Thinning (strengthens contribution 1, the positive-unlabelled rule). On the nearly fully
+annotated wet set, hide the outlines of part of the training tiles and compare the PU
+rule (hidden tiles left out) with the naive rule (hidden tiles used as background), at
+several annotated fractions and random draws, on the unchanged fully labelled test set.
+Part B hides outlines inside annotated tiles instead, the dry season's situation, where
+the PU rule cannot help, to mark where the rule stops working.
 """
 from __future__ import annotations
 
@@ -210,3 +217,89 @@ class Sam3Text:
         if len(scores) == 0:
             return np.zeros((GRID, GRID), np.float32), 0
         return masks_to_grid(masks, scores, img.size[0]), int(len(scores))
+
+
+# --------------------------------------------------------------------------- #
+# Thinning: the positive-unlabelled rule as annotation gets sparser
+# --------------------------------------------------------------------------- #
+def _fit_lr(X, Y, W):
+    from sklearn.linear_model import LogisticRegression
+    clf = LogisticRegression(max_iter=2000, C=1.0)
+    clf.fit(X, Y, sample_weight=ab.balance(Y, W))
+    thr, _ = pe.best_f1_threshold(Y, clf.predict_proba(X)[:, 1])
+    return clf, float(thr)
+
+
+def _cells(feat, y):
+    k = y >= 0
+    return feat[k], y[k]
+
+
+def _shape_cov(r):
+    """Per-shape coverage maps, markers punched out. The notebook stores them as
+    'shape_cov'. Without them, fall back to each shape's 0.5-coverage mask."""
+    sc = r.get("shape_cov")
+    if sc is None:
+        sc = [m.astype(np.float32) for m in r["inst"]]
+    return [np.asarray(c, np.float32) for c in sc]
+
+
+def _fit_score(recs, te, Xs, Ys):
+    X, Y = np.concatenate(Xs), np.concatenate(Ys)
+    clf, thr = _fit_lr(X, Y, np.ones(len(Y), np.float32))
+    probs = [clf.predict_proba(recs[j]["feat"])[:, 1] for j in te]
+    return score_probs(recs, te, probs, thr)
+
+
+def thin_tiles(recs, tr, te, fracs=(1.0, 0.75, 0.5, 0.25, 0.10), draws=5, seed=0):
+    """Part A. Keep a fraction of training tiles annotated, hide the rest.
+    PU rule: hidden tiles unused. Naive rule: hidden tiles' cells all background."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for f in fracs:
+        for d in range(draws if f < 1.0 else 1):
+            n = max(1, int(round(f * len(tr))))
+            kept = np.sort(rng.choice(tr, n, replace=False)) if f < 1.0 else np.asarray(tr)
+            hidden = np.setdiff1d(tr, kept)
+            Xs, Ys = [], []
+            for j in kept:
+                x, y = _cells(recs[j]["feat"], ab._ternary(recs[j]["cov"], ab.POS_T, ab.NEG_T))
+                Xs.append(x); Ys.append(y)
+            pu = _fit_score(recs, te, Xs, Ys)
+            row = {"part": "A tiles", "fraction": f, "draw": d, "tiles_kept": int(len(kept)),
+                   "tiles_hidden": int(len(hidden)),
+                   "shapes_kept": int(sum(len(recs[j]["inst"]) for j in kept)), "pu": pu}
+            if len(hidden):
+                Xn, Yn = list(Xs), list(Ys)
+                for j in hidden:
+                    Xn.append(recs[j]["feat"]); Yn.append(np.zeros(recs[j]["feat"].shape[0], np.int8))
+                row["naive"] = _fit_score(recs, te, Xn, Yn)
+                row["gain"] = {k: row["pu"][k] - row["naive"][k] for k in ("ap", "iou", "mAP", "f1")}
+            rows.append(row)
+    return rows
+
+
+def thin_shapes(recs, tr, te, fracs=(1.0, 0.75, 0.5, 0.25), draws=5, seed=0):
+    """Part B. Every training tile stays annotated, but only a fraction of its outlines
+    is kept (at least one per tile). Hidden plants inside annotated tiles become
+    background under any rule, as on the dry set, so the PU rule cannot help here."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for f in fracs:
+        for d in range(draws if f < 1.0 else 1):
+            Xs, Ys, kept_n, total = [], [], 0, 0
+            for j in tr:
+                r = recs[j]; sc = _shape_cov(r); total += len(sc)
+                if f < 1.0 and len(sc) > 1:
+                    n = max(1, int(round(f * len(sc))))
+                    keep = rng.choice(len(sc), n, replace=False)
+                    cov = np.clip(np.sum([sc[i] for i in keep], axis=0), 0, 1)
+                    kept_n += n
+                else:
+                    cov = r["cov"]; kept_n += len(sc)
+                x, y = _cells(r["feat"], ab._ternary(cov, ab.POS_T, ab.NEG_T))
+                Xs.append(x); Ys.append(y)
+            rows.append({"part": "B outlines", "fraction": f, "draw": d, "tiles_kept": int(len(tr)),
+                         "shapes_kept": int(kept_n), "shapes_total": int(total),
+                         "pu": _fit_score(recs, te, Xs, Ys)})
+    return rows
